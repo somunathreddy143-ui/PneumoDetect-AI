@@ -13,6 +13,7 @@ import {
   Layers,
   Sparkles,
   Download,
+  Presentation,
 } from 'lucide-react'
 import {
   PieChart,
@@ -29,7 +30,7 @@ import {
   Area,
 } from 'recharts'
 import { useAuth } from '../context/AuthContext'
-import { getDashboardStats, downloadReportBlob } from '../services/api'
+import { getDashboardStats, downloadReportBlob, downloadPptReportBlob, triggerFileDownload } from '../services/api'
 import LoadingSpinner from '../components/LoadingSpinner'
 
 export default function Dashboard() {
@@ -57,20 +58,15 @@ export default function Dashboard() {
     fetchStats()
   }, [])
 
-  const handleDownloadPdf = async (id, prediction) => {
+  const handleDownloadReport = async (id, prediction, format = 'pdf') => {
     try {
-      setDownloadingId(id)
-      const blob = await downloadReportBlob(id)
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `PneumoDetect_Report_${prediction}_${id}.pdf`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(url)
-    } catch {
-      alert('Failed to download PDF report.')
+      setDownloadingId(`${id}-${format}`)
+      const isPpt = format === 'ppt'
+      const blob = isPpt ? await downloadPptReportBlob(id) : await downloadReportBlob(id)
+      const ext = isPpt ? 'pptx' : 'pdf'
+      triggerFileDownload(blob, `PneumoDetect_Report_${prediction}_${id}.${ext}`)
+    } catch (err) {
+      alert(err.message || `Failed to download ${format.toUpperCase()} report.`)
     } finally {
       setDownloadingId(null)
     }
@@ -352,14 +348,22 @@ export default function Dashboard() {
                         <td className="py-3.5 px-4 text-gray-500 text-xs">
                           {scan.timestamp ? new Date(scan.timestamp).toLocaleString() : 'Just now'}
                         </td>
-                        <td className="py-3.5 px-4 text-right">
+                        <td className="py-3.5 px-4 text-right space-x-2">
                           <button
-                            onClick={() => handleDownloadPdf(scan.id, scan.prediction)}
-                            disabled={downloadingId === scan.id}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded-lg text-xs font-semibold transition"
+                            onClick={() => handleDownloadReport(scan.id, scan.prediction, 'pdf')}
+                            disabled={downloadingId !== null}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded-lg text-xs font-semibold transition disabled:opacity-50"
                           >
                             <Download className="w-3 h-3" />
-                            PDF
+                            {downloadingId === `${scan.id}-pdf` ? '...' : 'PDF'}
+                          </button>
+                          <button
+                            onClick={() => handleDownloadReport(scan.id, scan.prediction, 'ppt')}
+                            disabled={downloadingId !== null}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800 rounded-lg text-xs font-semibold transition disabled:opacity-50"
+                          >
+                            <Presentation className="w-3 h-3" />
+                            {downloadingId === `${scan.id}-ppt` ? '...' : 'PPT'}
                           </button>
                         </td>
                       </tr>

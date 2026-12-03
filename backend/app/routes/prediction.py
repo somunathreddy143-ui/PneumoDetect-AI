@@ -33,12 +33,14 @@ from app.schemas.prediction import (
     PaginatedActivitiesResponse,
     PaginatedHistoryResponse,
     PredictionResponse,
+    ReportExportRequest,
     UserActivityItem,
 )
 from app.services.activity_service import get_user_activities, log_user_activity
 from app.services.gradcam_service import gradcam_service
 from app.services.ml_service import ml_service
 from app.services.pdf_service import generate_prediction_pdf
+from app.services.ppt_service import generate_prediction_ppt
 from app.utils.dependencies import get_current_user, get_optional_user
 from app.utils.image_utils import (
     assess_image_suitability,
@@ -626,8 +628,112 @@ def clear_all_history(
 
 
 # ---------------------------------------------------------------------------
-# GET /api/reports/{prediction_id}/pdf
+# Report Helpers & Endpoints (PDF & PowerPoint PPTX)
 # ---------------------------------------------------------------------------
+
+PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+def _get_owned_prediction(db: Session, prediction_id: int, user_id: int) -> PredictionHistory:
+    """Fetch a user-owned prediction record or raise 404."""
+    rec = (
+        db.query(PredictionHistory)
+        .filter(
+            PredictionHistory.id == prediction_id,
+            PredictionHistory.user_id == user_id,
+        )
+        .first()
+    )
+    if not rec:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Scan record not found or unauthorized.",
+        )
+    return rec
+
+
+def _kwargs_from_record(rec: PredictionHistory) -> dict:
+    """Extract report generator arguments from a PredictionHistory ORM row."""
+    return {
+        "prediction_id": rec.id,
+        "filename": rec.filename,
+        "prediction": rec.prediction,
+        "confidence": rec.confidence,
+        "normal_prob": rec.normal_probability,
+        "pneumonia_prob": rec.pneumonia_probability,
+        "explanation": rec.explanation,
+        "processing_time": rec.processing_time,
+        "created_at": rec.created_at or datetime.now(timezone.utc),
+        "original_image_path": rec.image_path,
+        "heatmap_image_path": rec.heatmap_path,
+        "overlay_image_path": rec.overlay_path,
+        "model_version": rec.model_version or ml_service.model_version,
+        "model_checksum": ml_service.checksum,
+        "uncertainty_score": rec.uncertainty_score or 0.0,
+        "reliability_level": rec.reliability_level or "HIGH",
+        "validation_status": rec.validation_status or "PASSED",
+    }
+
+
+def _kwargs_from_export_req(req: ReportExportRequest, db: Session, user_id: int) -> dict:
+    """Build report generator arguments from an export payload, enriched with saved paths if present."""
+    probs = req.probabilities or {}
+    is_pneu = (req.prediction or "").upper() == "PNEUMONIA"
+    norm_prob = probs.get("NORMAL", max(0.0, 1.0 - req.confidence) if is_pneu else req.confidence)
+    pneu_prob = probs.get("PNEUMONIA", req.confidence if is_pneu else max(0.0, 1.0 - req.confidence))
+
+    created_dt = datetime.now(timezone.utc)
+    if req.timestamp:
+        try:
+            created_dt = datetime.fromisoformat(req.timestamp.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+
+    orig_path = heat_path = over_path = None
+    if req.id:
+        rec = (
+            db.query(PredictionHistory)
+            .filter(PredictionHistory.id == req.id, PredictionHistory.user_id == user_id)
+            .first()
+        )
+        if rec:
+            orig_path, heat_path, over_path = rec.image_path, rec.heatmap_path, rec.overlay_path
+
+    return {
+        "prediction_id": req.id,
+        "filename": req.filename or "radiograph.png",
+        "prediction": req.prediction,
+        "confidence": req.confidence,
+        "normal_prob": norm_prob,
+        "pneumonia_prob": pneu_prob,
+        "explanation": req.explanation,
+        "grok_explanation": req.grok_explanation,
+        "processing_time": req.processing_time or 0.0,
+        "created_at": created_dt,
+        "original_image_path": orig_path,
+        "heatmap_image_path": heat_path,
+        "overlay_image_path": over_path,
+        "original_image_b64": req.original_image,
+        "heatmap_image_b64": req.heatmap_image,
+        "overlay_image_b64": req.overlay_image,
+        "model_version": req.model_version or ml_service.model_version,
+        "model_checksum": req.model_checksum or ml_service.checksum,
+        "uncertainty_score": req.uncertainty_score or 0.0,
+        "reliability_level": req.reliability_level or "HIGH",
+        "validation_status": req.validation_status or "PASSED",
+    }
+
+
+def _stream_report(buffer, download_name: str, media_type: str) -> StreamingResponse:
+    """Wrap an in-memory report buffer into an attachment StreamingResponse."""
+    return StreamingResponse(
+        buffer,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{download_name}"',
+        },
+    )
+
 
 @router.get(
     "/api/reports/{prediction_id}/pdf",
@@ -640,52 +746,63 @@ def download_pdf_report(
     db: Session = Depends(get_db),
 ):
     """Generate a clean, structured PDF report for a given prediction."""
-    rec = (
-        db.query(PredictionHistory)
-        .filter(
-            PredictionHistory.id == prediction_id,
-            PredictionHistory.user_id == current_user.id,
-        )
-        .first()
-    )
+    rec = _get_owned_prediction(db, prediction_id, current_user.id)
+    pdf_buffer = generate_prediction_pdf(**_kwargs_from_record(rec))
+    log_user_activity(db, current_user.id, "REPORT_DOWNLOADED", f"Downloaded PDF report for scan #{rec.id} ({rec.filename})", request=request)
+    return _stream_report(pdf_buffer, f"PneumoDetect_Report_{rec.prediction}_{rec.id}.pdf", "application/pdf")
 
-    if not rec:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Scan record not found or unauthorized.",
-        )
 
-    pdf_buffer = generate_prediction_pdf(
-        prediction_id=rec.id,
-        filename=rec.filename,
-        prediction=rec.prediction,
-        confidence=rec.confidence,
-        normal_prob=rec.normal_probability,
-        pneumonia_prob=rec.pneumonia_probability,
-        explanation=rec.explanation,
-        processing_time=rec.processing_time,
-        created_at=rec.created_at or datetime.now(timezone.utc),
-        original_image_path=rec.image_path,
-        heatmap_image_path=rec.heatmap_path,
-        overlay_image_path=rec.overlay_path,
-        model_version=rec.model_version or ml_service.model_version,
-        model_checksum=ml_service.checksum,
-        uncertainty_score=rec.uncertainty_score or 0.0,
-        reliability_level=rec.reliability_level or "HIGH",
-        validation_status=rec.validation_status or "PASSED",
-    )
+@router.get(
+    "/api/reports/{prediction_id}/ppt",
+    summary="Generate and download PowerPoint (.pptx) analysis report",
+)
+def download_ppt_report(
+    prediction_id: int,
+    request: Request = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Generate a widescreen PowerPoint (.pptx) report for a given prediction."""
+    rec = _get_owned_prediction(db, prediction_id, current_user.id)
+    ppt_buffer = generate_prediction_ppt(**_kwargs_from_record(rec))
+    log_user_activity(db, current_user.id, "PPT_REPORT_DOWNLOADED", f"Downloaded PPT report for scan #{rec.id} ({rec.filename})", request=request)
+    return _stream_report(ppt_buffer, f"PneumoDetect_Report_{rec.prediction}_{rec.id}.pptx", PPTX_MEDIA_TYPE)
 
-    # Log report download activity
-    log_user_activity(db, current_user.id, "REPORT_DOWNLOADED", f"Downloaded PDF clinical report for scan #{rec.id} ({rec.filename})", request=request)
 
-    download_name = f"PneumoDetect_Report_{rec.prediction}_{rec.id}.pdf"
-    return StreamingResponse(
-        pdf_buffer,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{download_name}"',
-        },
-    )
+@router.post(
+    "/api/reports/export/pdf",
+    summary="Export PDF report directly from scan results payload",
+)
+def export_pdf_report(
+    req: ReportExportRequest,
+    request: Request = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Generate a PDF report from active results (supports base64 images & Grok explanation)."""
+    kwargs = _kwargs_from_export_req(req, db, current_user.id)
+    pdf_buffer = generate_prediction_pdf(**kwargs)
+    scan_tag = req.id if req.id is not None else "scan"
+    log_user_activity(db, current_user.id, "REPORT_DOWNLOADED", f"Exported PDF report for {req.filename} ({req.prediction})", request=request)
+    return _stream_report(pdf_buffer, f"PneumoDetect_Report_{req.prediction}_{scan_tag}.pdf", "application/pdf")
+
+
+@router.post(
+    "/api/reports/export/ppt",
+    summary="Export PowerPoint (.pptx) report directly from scan results payload",
+)
+def export_ppt_report(
+    req: ReportExportRequest,
+    request: Request = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Generate a PowerPoint (.pptx) report from active results (supports base64 images & Grok explanation)."""
+    kwargs = _kwargs_from_export_req(req, db, current_user.id)
+    ppt_buffer = generate_prediction_ppt(**kwargs)
+    scan_tag = req.id if req.id is not None else "scan"
+    log_user_activity(db, current_user.id, "PPT_REPORT_DOWNLOADED", f"Exported PPT report for {req.filename} ({req.prediction})", request=request)
+    return _stream_report(ppt_buffer, f"PneumoDetect_Report_{req.prediction}_{scan_tag}.pptx", PPTX_MEDIA_TYPE)
 
 
 # ---------------------------------------------------------------------------

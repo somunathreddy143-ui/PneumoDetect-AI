@@ -26,6 +26,7 @@ PyJWT>=2.8.0,<3.0.0
 bcrypt>=4.0.0
 httpx>=0.24.0
 
-# PDF Medical Reporting & Visualizations
+# PDF & PowerPoint Medical Reporting & Visualizations
 reportlab>=4.0.0
+python-pptx>=1.0.0
 matplotlib>=3.7.0

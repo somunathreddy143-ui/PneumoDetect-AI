@@ -66,6 +66,13 @@ api.interceptors.response.use(
       error.message = 'File size is too large. Maximum supported image size is 10 MB.'
     } else if (error.code === 'ERR_NETWORK') {
       error.message = 'Unable to connect to the AI server. Please verify your internet connection or try again.'
+    } else if (error.response?.data instanceof Blob && error.response.data.type?.includes('json')) {
+      try {
+        const parsed = JSON.parse(await error.response.data.text())
+        if (parsed?.detail) error.message = typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail)
+      } catch {
+        // leave default message
+      }
     } else if (error.response?.data?.detail) {
       const detail = error.response.data.detail
       if (typeof detail === 'string') {
@@ -167,12 +174,42 @@ export const clearUserHistory = async () => {
 }
 
 export const downloadReportBlob = async (predictionId) => {
-  const token = localStorage.getItem('pneumo_access_token')
-  const res = await axios.get(`${API_BASE_URL}/api/reports/${predictionId}/pdf`, {
+  const res = await api.get(`/api/reports/${predictionId}/pdf`, {
     responseType: 'blob',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
   return res.data
+}
+
+export const downloadPptReportBlob = async (predictionId) => {
+  const res = await api.get(`/api/reports/${predictionId}/ppt`, {
+    responseType: 'blob',
+  })
+  return res.data
+}
+
+export const exportReportPdfBlob = async (payload) => {
+  const res = await api.post('/api/reports/export/pdf', payload, {
+    responseType: 'blob',
+  })
+  return res.data
+}
+
+export const exportReportPptBlob = async (payload) => {
+  const res = await api.post('/api/reports/export/ppt', payload, {
+    responseType: 'blob',
+  })
+  return res.data
+}
+
+export const triggerFileDownload = (blob, filename) => {
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  window.URL.revokeObjectURL(url)
 }
 
 // --- Dashboard & System APIs ---

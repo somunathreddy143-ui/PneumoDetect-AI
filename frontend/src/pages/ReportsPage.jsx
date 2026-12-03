@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { FileText, Download, Clock, ShieldCheck, AlertTriangle, Search, RefreshCw, Upload, Eye } from 'lucide-react'
-import { getUserHistory, downloadReportBlob } from '../services/api'
+import { FileText, Presentation, Download, Clock, ShieldCheck, AlertTriangle, Search, RefreshCw, Upload, Eye } from 'lucide-react'
+import { getUserHistory, downloadReportBlob, downloadPptReportBlob, triggerFileDownload } from '../services/api'
 import LoadingSpinner from '../components/LoadingSpinner'
 
 export default function ReportsPage() {
   const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(true)
-  const [downloadingId, setDownloadingId] = useState(null)
+  const [downloadingKey, setDownloadingKey] = useState(null)
   const [search, setSearch] = useState('')
   const [error, setError] = useState(null)
 
@@ -28,22 +28,19 @@ export default function ReportsPage() {
     fetchReports()
   }, [])
 
-  const handleDownloadPdf = async (id, prediction) => {
+  const handleDownloadReport = async (id, prediction, format = 'pdf') => {
+    const key = `${id}-${format}`
     try {
-      setDownloadingId(id)
-      const blob = await downloadReportBlob(id)
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `PneumoDetect_Report_${prediction}_${id}.pdf`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(url)
+      setError(null)
+      setDownloadingKey(key)
+      const isPpt = format === 'ppt'
+      const blob = isPpt ? await downloadPptReportBlob(id) : await downloadReportBlob(id)
+      const ext = isPpt ? 'pptx' : 'pdf'
+      triggerFileDownload(blob, `PneumoDetect_Report_${prediction}_${id}.${ext}`)
     } catch (err) {
-      alert('Failed to download PDF report. Please try again.')
+      setError(err.message || `Failed to download ${format.toUpperCase()} report. Please try again.`)
     } finally {
-      setDownloadingId(null)
+      setDownloadingKey(null)
     }
   }
 
@@ -173,14 +170,24 @@ export default function ReportsPage() {
                           {r.timestamp ? new Date(r.timestamp).toLocaleString() : 'N/A'}
                         </td>
                         <td className="py-4 px-6 text-right">
-                          <button
-                            onClick={() => handleDownloadPdf(r.id, r.prediction)}
-                            disabled={downloadingId === r.id}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded-xl text-xs font-semibold transition disabled:opacity-50"
-                          >
-                            <Download className={`w-3.5 h-3.5 ${downloadingId === r.id ? 'animate-bounce' : ''}`} />
-                            {downloadingId === r.id ? 'Generating...' : 'PDF Report'}
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => handleDownloadReport(r.id, r.prediction, 'pdf')}
+                              disabled={downloadingKey !== null}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 rounded-xl text-xs font-semibold transition disabled:opacity-50"
+                            >
+                              <Download className={`w-3.5 h-3.5 ${downloadingKey === `${r.id}-pdf` ? 'animate-bounce' : ''}`} />
+                              {downloadingKey === `${r.id}-pdf` ? 'Generating...' : 'PDF'}
+                            </button>
+                            <button
+                              onClick={() => handleDownloadReport(r.id, r.prediction, 'ppt')}
+                              disabled={downloadingKey !== null}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-semibold transition disabled:opacity-50"
+                            >
+                              <Presentation className={`w-3.5 h-3.5 ${downloadingKey === `${r.id}-ppt` ? 'animate-bounce' : ''}`} />
+                              {downloadingKey === `${r.id}-ppt` ? 'Generating...' : 'PPT Report'}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     )

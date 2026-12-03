@@ -8,6 +8,8 @@ import {
   Info,
   Activity,
   FileText,
+  Presentation,
+  Download,
   Maximize2,
   Sparkles,
   Bot,
@@ -17,7 +19,14 @@ import {
 } from 'lucide-react'
 import ImageComparisonSlider from '../components/ImageComparisonSlider'
 import InteractiveImageViewer from '../components/InteractiveImageViewer'
-import { downloadReportBlob, explainWithGrok } from '../services/api'
+import {
+  downloadReportBlob,
+  downloadPptReportBlob,
+  exportReportPdfBlob,
+  exportReportPptBlob,
+  triggerFileDownload,
+  explainWithGrok,
+} from '../services/api'
 
 export default function ResultsPage() {
   const location = useLocation()
@@ -25,7 +34,8 @@ export default function ResultsPage() {
   const result = location.state?.prediction
 
   const [activeModal, setActiveModal] = useState(null) // 'orig', 'heat', 'over' or null
-  const [downloadingPdf, setDownloadingPdf] = useState(false)
+  const [downloadingFormat, setDownloadingFormat] = useState(null) // 'pdf' | 'ppt' | null
+  const [reportError, setReportError] = useState(null)
   const [grokLanguage, setGrokLanguage] = useState('en')
   const [grokExplanation, setGrokExplanation] = useState(null)
   const [loadingGrok, setLoadingGrok] = useState(false)
@@ -69,26 +79,52 @@ export default function ResultsPage() {
     link.click()
   }
 
-  const handleDownloadPdf = async () => {
-    if (!result.id) {
-      alert('PDF reports are available for saved scans. Please ensure you are signed in.')
-      return
-    }
+  const handleDownloadReport = async (format) => {
+    setReportError(null)
     try {
-      setDownloadingPdf(true)
-      const blob = await downloadReportBlob(result.id)
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `PneumoDetect_Report_${result.prediction}_${result.id}.pdf`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(url)
+      setDownloadingFormat(format)
+      const isPpt = format === 'ppt'
+      const ext = isPpt ? 'pptx' : 'pdf'
+      const payload = {
+        id: result.id || null,
+        filename: result.filename || 'radiograph.png',
+        prediction: result.prediction,
+        confidence: result.confidence,
+        probabilities: result.probabilities || {
+          NORMAL: Number(normalProb) / 100,
+          PNEUMONIA: Number(pneumoniaProb) / 100,
+        },
+        explanation: result.explanation || null,
+        grok_explanation: grokExplanation || null,
+        processing_time: result.processing_time || 0,
+        timestamp: result.timestamp || null,
+        model_version: result.model_version || '2.1.0-alpha',
+        model_checksum: result.model_checksum || '',
+        uncertainty_score: result.uncertainty_score || 0,
+        reliability_level: result.reliability_level || 'HIGH',
+        validation_status: result.validation_status || 'PASSED',
+        original_image: result.original_image || null,
+        heatmap_image: result.heatmap_image || null,
+        overlay_image: result.overlay_image || null,
+      }
+
+      let blob
+      try {
+        blob = isPpt ? await exportReportPptBlob(payload) : await exportReportPdfBlob(payload)
+      } catch (exportErr) {
+        if (result.id) {
+          blob = isPpt ? await downloadPptReportBlob(result.id) : await downloadReportBlob(result.id)
+        } else {
+          throw exportErr
+        }
+      }
+
+      const scanTag = result.id || Date.now()
+      triggerFileDownload(blob, `PneumoDetect_Report_${result.prediction}_${scanTag}.${ext}`)
     } catch (err) {
-      alert('Unable to generate PDF report at this time.')
+      setReportError(err.message || `Unable to generate ${format.toUpperCase()} report at this time.`)
     } finally {
-      setDownloadingPdf(false)
+      setDownloadingFormat(null)
     }
   }
 
@@ -309,16 +345,24 @@ export default function ResultsPage() {
               </p>
             </div>
 
-            {result.id && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={handleDownloadPdf}
-                disabled={downloadingPdf}
+                onClick={() => handleDownloadReport('pdf')}
+                disabled={downloadingFormat !== null}
                 className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-md transition disabled:opacity-50"
               >
                 <FileText className="w-4 h-4" />
-                {downloadingPdf ? 'Generating PDF...' : 'Download Full PDF Report'}
+                {downloadingFormat === 'pdf' ? 'Generating PDF...' : 'Download PDF Report'}
               </button>
-            )}
+              <button
+                onClick={() => handleDownloadReport('ppt')}
+                disabled={downloadingFormat !== null}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-md transition disabled:opacity-50"
+              >
+                <Presentation className="w-4 h-4" />
+                {downloadingFormat === 'ppt' ? 'Generating PPT...' : 'Download PPT Report'}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -600,6 +644,49 @@ export default function ResultsPage() {
               <p className="text-xs text-gray-600 dark:text-gray-400">
                 Click <strong>Explain with Grok</strong> above to receive a clear, human-readable breakdown of this scan's findings, Grad-CAM focus areas, and clinical decision rationale in {grokLanguage === 'te' ? 'Telugu' : 'English'}.
               </p>
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Export & Download Report Section */}
+        <div className="bg-white dark:bg-gray-900 rounded-3xl p-6 sm:p-8 border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <Download className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                Download Analysis Report
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                Export complete prediction probabilities, Grad-CAM visuals, and AI rationale as a formal PDF document or PowerPoint (.pptx) presentation.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => handleDownloadReport('pdf')}
+                disabled={downloadingFormat !== null}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md transition disabled:opacity-50"
+              >
+                <FileText className="w-4 h-4" />
+                {downloadingFormat === 'pdf' ? 'Generating PDF...' : 'Download Report (PDF)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownloadReport('ppt')}
+                disabled={downloadingFormat !== null}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md transition disabled:opacity-50"
+              >
+                <Presentation className="w-4 h-4" />
+                {downloadingFormat === 'ppt' ? 'Generating PPT...' : 'Generate Report PPT (.pptx)'}
+              </button>
+            </div>
+          </div>
+
+          {reportError && (
+            <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
+              <span>{reportError}</span>
             </div>
           )}
         </div>

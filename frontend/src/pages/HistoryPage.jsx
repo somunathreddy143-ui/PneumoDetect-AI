@@ -12,8 +12,17 @@ import {
   Filter,
   ArrowUpDown,
   Upload,
+  Presentation,
 } from 'lucide-react'
-import { getUserHistory, deletePrediction, clearUserHistory, downloadReportBlob, getPredictionById } from '../services/api'
+import {
+  getUserHistory,
+  deletePrediction,
+  clearUserHistory,
+  downloadReportBlob,
+  downloadPptReportBlob,
+  triggerFileDownload,
+  getPredictionById,
+} from '../services/api'
 import LoadingSpinner from '../components/LoadingSpinner'
 
 export default function HistoryPage() {
@@ -97,20 +106,15 @@ export default function HistoryPage() {
     }
   }
 
-  const handleDownloadPdf = async (id, prediction) => {
+  const handleDownloadReport = async (id, prediction, format = 'pdf') => {
     try {
-      setDownloadingId(id)
-      const blob = await downloadReportBlob(id)
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `PneumoDetect_Report_${prediction}_${id}.pdf`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      window.URL.revokeObjectURL(url)
-    } catch {
-      alert('Failed to download report.')
+      setDownloadingId(`${id}-${format}`)
+      const isPpt = format === 'ppt'
+      const blob = isPpt ? await downloadPptReportBlob(id) : await downloadReportBlob(id)
+      const ext = isPpt ? 'pptx' : 'pdf'
+      triggerFileDownload(blob, `PneumoDetect_Report_${prediction}_${id}.${ext}`)
+    } catch (err) {
+      alert(err.message || `Failed to download ${format.toUpperCase()} report.`)
     } finally {
       setDownloadingId(null)
     }
@@ -301,13 +305,22 @@ export default function HistoryPage() {
                             View
                           </button>
                           <button
-                            onClick={() => handleDownloadPdf(item.id, item.prediction)}
-                            disabled={downloadingId === item.id}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 rounded-lg text-xs font-medium transition"
+                            onClick={() => handleDownloadReport(item.id, item.prediction, 'pdf')}
+                            disabled={downloadingId !== null}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 rounded-lg text-xs font-medium transition disabled:opacity-50"
                             title="Download PDF"
                           >
                             <Download className="w-3 h-3" />
-                            PDF
+                            {downloadingId === `${item.id}-pdf` ? '...' : 'PDF'}
+                          </button>
+                          <button
+                            onClick={() => handleDownloadReport(item.id, item.prediction, 'ppt')}
+                            disabled={downloadingId !== null}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 rounded-lg text-xs font-medium transition disabled:opacity-50"
+                            title="Download PPT Report"
+                          >
+                            <Presentation className="w-3 h-3" />
+                            {downloadingId === `${item.id}-ppt` ? '...' : 'PPT'}
                           </button>
                           <button
                             onClick={() => handleDelete(item.id)}

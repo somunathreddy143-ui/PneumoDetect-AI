@@ -351,3 +351,65 @@ def test_grok_chat_and_report_summary(client):
     assert "summary" in sum_data
     assert len(sum_data["summary"]) > 20
 
+
+def test_pdf_and_ppt_report_downloads(client):
+    """Verify PDF and PowerPoint (.pptx) report generation via GET and POST export endpoints."""
+    from pptx import Presentation
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "dr.jane@hospital.org", "password": "SecureMed2026!"},
+    )
+    assert login_res.status_code == 200
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Ensure at least one saved scan exists
+    img_buf = create_dummy_png_bytes()
+    pred_res = client.post(
+        "/api/predict",
+        headers=headers,
+        files={"file": ("report_test_scan.png", img_buf, "image/png")},
+    )
+    assert pred_res.status_code == 200
+    pred = pred_res.json()
+    scan_id = pred["id"]
+
+    # 1. GET PDF report
+    pdf_res = client.get(f"/api/reports/{scan_id}/pdf", headers=headers)
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"] == "application/pdf"
+    assert pdf_res.content.startswith(b"%PDF")
+
+    # 2. GET PPT report
+    ppt_res = client.get(f"/api/reports/{scan_id}/ppt", headers=headers)
+    assert ppt_res.status_code == 200
+    assert "presentationml.presentation" in ppt_res.headers["content-type"]
+    prs = Presentation(io.BytesIO(ppt_res.content))
+    assert len(prs.slides) == 3
+
+    # 3. POST direct export (with base64 images, Grok explanation, and XML-special chars)
+    export_payload = {
+        "id": scan_id,
+        "filename": "scan_<A&B>.png",
+        "prediction": pred["prediction"],
+        "confidence": pred["confidence"],
+        "probabilities": pred["probabilities"],
+        "explanation": "Model confidence < 95% & > 50%.",
+        "grok_explanation": "Clinical synthesis: Bilateral fields inspected & highlighted via Grad-CAM.",
+        "processing_time": pred["processing_time"],
+        "timestamp": pred["timestamp"],
+        "original_image": pred["original_image"],
+        "heatmap_image": pred["heatmap_image"],
+        "overlay_image": pred["overlay_image"],
+    }
+
+    exp_pdf = client.post("/api/reports/export/pdf", json=export_payload, headers=headers)
+    assert exp_pdf.status_code == 200
+    assert exp_pdf.content.startswith(b"%PDF")
+
+    exp_ppt = client.post("/api/reports/export/ppt", json=export_payload, headers=headers)
+    assert exp_ppt.status_code == 200
+    prs_exp = Presentation(io.BytesIO(exp_ppt.content))
+    assert len(prs_exp.slides) == 3
+

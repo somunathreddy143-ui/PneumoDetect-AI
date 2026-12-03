@@ -170,3 +170,23 @@ class ModelComparisonResponse(BaseModel):
     comparison_summary: dict[str, Any]
     comparison_chart_image: Optional[str] = None
 
+
+class ReportExportRequest(BaseModel):
+    id: Optional[int] = None
+    filename: Optional[str] = "radiograph.png"
+    prediction: str
+    confidence: float
+    probabilities: Optional[dict[str, float]] = None
+    explanation: Optional[str] = None
+    grok_explanation: Optional[str] = None
+    processing_time: Optional[float] = 0.0
+    timestamp: Optional[str] = None
+    model_version: Optional[str] = "2.1.0-alpha"
+    model_checksum: Optional[str] = ""
+    uncertainty_score: Optional[float] = 0.0
+    reliability_level: Optional[str] = "HIGH"
+    validation_status: Optional[str] = "PASSED"
+    original_image: Optional[str] = None
+    heatmap_image: Optional[str] = None
+    overlay_image: Optional[str] = None
+
