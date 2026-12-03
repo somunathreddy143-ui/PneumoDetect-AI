@@ -23,13 +23,12 @@ backend/data/*.db
 backend/data/storage/
 backend/data/*.pdf
 
-# Large Raw Datasets (Kaggle)
-ml/dataset/
+# Large Raw Dataset Archives (keep curated chest_xray subset tracked)
+ml/dataset/*.zip
 *.tflite
 *.pb
 
-# Results (generated)
-results/graphs/*.png
+# Results (keep EDA graphs tracked; ignore generated heatmaps)
 results/evaluation/*.png
 results/evaluation/*.json
 results/heatmaps/*.png
